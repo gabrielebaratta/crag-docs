@@ -2,10 +2,20 @@ import re
 import os
 from datetime import datetime
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
+from itertools import count
 
 from app.template_parser import ParsedTemplate, TemplateSection
 from app.config import ABSTENTION_MSG
+from app.markdown_table import parse_table
+
+
+class CompilationStatus(StrEnum):
+    SUCCESS = "success"
+    ABSTENTION = "abstention"
+    INCOMPLETE = "incomplete"
+    ERROR = "error"
 
 
 @dataclass
@@ -13,13 +23,15 @@ class CompiledSection:
     """Sezione compilata dal generatore."""
     section: TemplateSection
     generated_content: str
-    is_abstention: bool = False         # True se il CRAG non ha trovato dati
-    sources: list[str] = None           # file sorgente usati
+    status: CompilationStatus = CompilationStatus.SUCCESS
+    sources: list[str] = field(default_factory=list)
     context: str = ""                   # testo grezzo dei chunk recuperati
+    detail: str = ""
+    generation_attempts: list[dict] = field(default_factory=list)
 
-    def __post_init__(self):
-        if self.sources is None:
-            self.sources = []
+    @property
+    def is_abstention(self) -> bool:
+        return self.status == CompilationStatus.ABSTENTION
 
 
 @dataclass
@@ -33,6 +45,14 @@ class CompiledDocument:
     def __post_init__(self):
         if not self.generation_date:
             self.generation_date = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    @property
+    def status(self) -> CompilationStatus:
+        outcomes = {section.status for section in self.sections}
+        for status in (CompilationStatus.ERROR, CompilationStatus.INCOMPLETE, CompilationStatus.ABSTENTION):
+            if status in outcomes:
+                return status
+        return CompilationStatus.SUCCESS if outcomes else CompilationStatus.ERROR
 
 
 def sanitize_content(text: str) -> str:
@@ -74,19 +94,7 @@ def parse_field_value_table(markdown_text: str) -> dict[str, str]:
     Estrae coppie {field: value} da una tabella Markdown | Field | Value |.
     Ignora righe di intestazione e separatori.
     """
-    result = {}
-    for line in markdown_text.splitlines():
-        line = line.strip()
-        if not line.startswith("|"):
-            continue
-        parts = [cell.strip() for cell in line.strip("|").split("|")]
-        if len(parts) < 2:
-            continue
-        field, value = parts[0], parts[1]
-        if field.lower() in ("field", "") or set(field) <= set("-: "):
-            continue
-        result[field] = value
-    return result
+    return dict(parse_table(markdown_text, ["Field", "Value"]))
 
 
 def recompose_transposed_table(compiled_sections: list) -> str:
@@ -97,11 +105,10 @@ def recompose_transposed_table(compiled_sections: list) -> str:
     """
     records: list[tuple[str, dict]] = []
     for cs in compiled_sections:
-        if cs.is_abstention:
+        if cs.status != CompilationStatus.SUCCESS:
             records.append((cs.section.title, {}))
         else:
-            clean = sanitize_content(cs.generated_content)
-            records.append((cs.section.title, parse_field_value_table(clean)))
+            records.append((cs.section.title, parse_field_value_table(cs.generated_content)))
 
     # Unione ordinata dei campi (preserva ordine di prima apparizione)
     seen_fields: list[str] = []
@@ -155,16 +162,14 @@ def recompose_document(compiled: CompiledDocument, transposed: bool = False) -> 
 
     # --- RIEPILOGO COMPLETEZZA ---
     total     = len(compiled.sections)
-    filled    = sum(1 for s in compiled.sections if not s.is_abstention)
-    abstained = total - filled
+    filled    = sum(1 for s in compiled.sections if s.status == CompilationStatus.SUCCESS)
 
     lines.append("---")
     lines.append("")
     lines.append(f"**Compilato:** {filled}/{total}")
-    if abstained > 0:
-        lines.append(f"**Sezioni con dati mancanti:** {abstained}")
-        abstention_titles = [s.section.title for s in compiled.sections if s.is_abstention]
-        lines.append("  - " + "\n  - ".join(abstention_titles))
+    for section in compiled.sections:
+        if section.status != CompilationStatus.SUCCESS:
+            lines.append(f"- {section.section.title} ({section.status}): {section.detail}")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -197,8 +202,11 @@ def recompose_document(compiled: CompiledDocument, transposed: bool = False) -> 
             if cs.is_abstention:
                 lines.append(f"> **[INFORMAZIONE NON DISPONIBILE]** {ABSTENTION_MSG}")
                 lines.append("")
+            elif cs.status == CompilationStatus.SUCCESS:
+                lines.append(cs.generated_content)
+                lines.append("")
             else:
-                lines.append(sanitize_content(cs.generated_content))
+                lines.append(f"> {cs.detail}")
                 lines.append("")
 
             lines.extend(format_sources(cs.sources or []))
@@ -206,11 +214,24 @@ def recompose_document(compiled: CompiledDocument, transposed: bool = False) -> 
     return "\n".join(lines)
 
 
-def save_document(content: str, output_path: str) -> None:
-    """Salva il documento Markdown."""
-    Path(output_path).parent.mkdir(parents = True, exist_ok = True)
-    Path(output_path).write_text(content, encoding = "utf-8")
-    print(f"  Documento salvato: {os.path.relpath(output_path)}")
+def save_document(content: str, output_path: str) -> Path:
+    """Salva il documento Markdown in un nuovo file, anche in caso di collisione."""
+    destination = Path(output_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    for index in count(1):
+        candidate = destination if index == 1 else destination.with_stem(f"{destination.stem}_{index}")
+        try:
+            stream = candidate.open("x", encoding="utf-8")
+        except FileExistsError:
+            continue
+        try:
+            with stream:
+                stream.write(content)
+        except OSError:
+            candidate.unlink(missing_ok=True)
+            raise
+        print(f"  Documento salvato: {os.path.relpath(candidate)}")
+        return candidate
 
 
 def get_output_path(template: ParsedTemplate, output_dir: str) -> str:

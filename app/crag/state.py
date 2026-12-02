@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 RelevanceType = Literal["correct", "ambiguous", "incorrect", "refined", "unknown"]
 RetrievalType = Literal["base", "corrective"]
 CragAction = Literal["correct", "ambiguous", "incorrect", "pending"]
+TemplateKind = Literal["requirements", "software-list"]
 
 class CragDocument(BaseModel):
     """
@@ -20,6 +21,7 @@ class GraphState(BaseModel):
     """
     question: str
     generation: Optional[str] = None
+    generation_attempts: list[dict] = Field(default_factory=list)
     # Testo grezzo dei chunk usati per la generazione finale
     context: str = ""
 
@@ -47,3 +49,4 @@ class GraphState(BaseModel):
     node_timings: dict = Field(default_factory = dict)
     # Campi del template da compilare (iniettati dal compiler)
     template_fields: Optional[list[str]] = None
+    template_kind: TemplateKind = "requirements"

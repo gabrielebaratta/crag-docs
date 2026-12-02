@@ -4,6 +4,8 @@ venv/
 env/
 ENV/
 *.env
+.env.*
+!.env.example
 
 # --- PYTHON ---
 __pycache__/
@@ -29,6 +31,8 @@ vectorstore/
 data/vectorstore/
 data/documents/
 reports/
+hf-cache/
+.cache/huggingface/
 
 # --- MODELS / EMBEDDINGS ---
 *.bin
@@ -48,5 +52,6 @@ reports/
 output_docs/
 *.md
 !README.md
+!/MIGRATION.md
 !templates/**/*.md
 *.csv

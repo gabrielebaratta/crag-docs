@@ -1,11 +1,13 @@
 import numpy as np
-from langchain_core.output_parsers import StrOutputParser
 
 from app.config import  ABSTENTION_MSG, K_CORRECTIVE, STRIP_SIMILARITY_THRESHOLD,format_source
 from app.crag.state import GraphState, CragDocument
 from app.crag.llm import llm, llm_grader
 from app.crag.vectorstore import embeddings, vectorstore, retriever, strip_splitter
-from app.crag.prompts import GRADER_SYSTEM_MSG, rewrite_prompt, extract_table_prompt, qa_prompt
+from app.crag.prompts import (
+    GRADER_SYSTEM_MSG, SOFTWARE_LIST_SCOPE, extract_table_prompt, qa_prompt, rewrite_prompt, software_list_prompt,
+)
+from app.llm import rewrite_llm
 
 # --- NODI ---
 def retrieve(state: GraphState):
@@ -201,8 +203,12 @@ def transform_query(state: GraphState):
     # Verifica anti-loop: conosce le query precedenti
     history_str = "\n- ".join(state.previous_queries)
 
-    chain = rewrite_prompt | llm | StrOutputParser()
-    new_query = chain.invoke({"question": state.question, "history": history_str})
+    question = state.question
+    if state.template_kind == "software-list":
+        question = f"{question}\n{SOFTWARE_LIST_SCOPE}"
+    chain = rewrite_prompt | rewrite_llm
+    response = chain.invoke({"question": question, "history": history_str})
+    new_query = str(response.text)
 
     print(f"  Rewritten: {new_query}")
 
@@ -281,16 +287,21 @@ def generate(state: GraphState):
 
     if state.template_fields:
         fields_list_str = "\n".join([f"- {f}" for f in state.template_fields])
-        chain = extract_table_prompt | llm | StrOutputParser()
+        prompt = software_list_prompt if state.template_kind == "software-list" else extract_table_prompt
+        chain = prompt | llm
         response = chain.invoke({
             "template_fields": fields_list_str,
             "context": context
         })
     else:
-        chain = qa_prompt  | llm | StrOutputParser()
+        chain = qa_prompt | llm
         response = chain.invoke({
             "context": context,
             "question": state.question
         })
 
-    return {"generation": str(response), "context": context}
+    return {
+        "generation": str(response.text),
+        "context": context,
+        "generation_attempts": response.response_metadata["completion_attempts"],
+    }

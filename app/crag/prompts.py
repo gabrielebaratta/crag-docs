@@ -4,6 +4,8 @@ from app.config import ABSTENTION_MSG
 # --- 1. GRADER SYSTEM MESSAGE (Strict) ---
 GRADER_SYSTEM_MSG = """You are a strict technical evaluator acting as a firewall for a RAG system.
 Your job is to assess the relevance of a retrieved document to a user question.
+Return a single JSON object with exactly one field, "score". Its value must be
+one of the lowercase strings "correct", "ambiguous", or "incorrect".
 
 Classify the document into one of these three categories based on these STRICT abstract rules:
 
@@ -88,7 +90,7 @@ rewrite_prompt = PromptTemplate(
 BUG_GENERATE_TEMPLATE = """You are an expert technical writer compiling regulatory documentation.
 Your task is to extract data from the <context> and map it EXACTLY to the requested fields.
 
-== REQUIRED FIELDS ==
+== REQUIRED FIELD LABELS (exactly {field_count}) ==
 {template_fields}
 
 == DATA (CONTEXT) ==
@@ -97,23 +99,25 @@ Your task is to extract data from the <context> and map it EXACTLY to the reques
 </context>
 
 STRICT OUTPUT RULES:
-1. FIELD REPLICATION: You MUST use EXACTLY the fields listed in "REQUIRED FIELDS" above. Do not add, remove, or rename any fields. Do not invent fields.
-2. FORMAT: Output ONLY a single Markdown table with exactly TWO columns: "Field" and "Value".
-3. ONE ROW PER FIELD: The generated table must have exactly one row for every field listed in the REQUIRED FIELDS.
-4. MISSING DATA: If the specific data for a field is not explicitly found in the context, write exactly "N/A" in the Value column. Do not deduce or guess.
+1. FORMAT: Start with the exact header | Field | Value | and a Markdown separator. Return only the table.
+2. ROWS: Return exactly {field_count} data rows, one for each required label, in the listed order.
+3. FIELD LABELS: Copy each label verbatim as plain text in the Field column. Include every label exactly once.
+4. MISSING DATA: Keep the row and write exactly "N/A" in Value whenever the context lacks that field's
+   information. Never omit a field, leave a blank value, or infer missing details.
 5. SYNTHESIS FIELDS: For fields that require narrative or descriptive content 
    (e.g. descriptions, summaries, analyses, explanations), write a concise 
    technical summary (2-3 sentences max) based on the context, rather than copying the raw text verbatim.
-6. NO EXTRA TEXT: Do not generate introductions, summaries, or any text outside the Markdown table.
+6. Escape any literal pipe in a cell with a backslash and use a single line per row.
 
 If the <context> is completely empty, return EXACTLY this string and nothing else:
 "{abstention_msg}"
+{repair_instruction}
 """
 
 bug_generate_prompt = PromptTemplate(
     template = BUG_GENERATE_TEMPLATE,
-    input_variables = ["template_fields", "context"],
-    partial_variables = {"abstention_msg": ABSTENTION_MSG}
+    input_variables = ["template_fields", "field_count", "context"],
+    partial_variables = {"abstention_msg": ABSTENTION_MSG, "repair_instruction": ""}
 )
 
 # --- Caso 2: Software Requirements ---
@@ -136,6 +140,7 @@ STRICT OUTPUT RULES:
    For boolean or Yes/No fields: write "N/A" unless the context contains an explicit affirmative
    or negative statement about that field for that specific requirement.
 5. NO EXTRA TEXT: Output ONLY the Markdown table.
+6. Escape any literal pipe in a cell with a backslash and use a single line per row.
 
 If the context contains no requirements, return EXACTLY this string and nothing else:
 "{abstention_msg}"
@@ -145,6 +150,34 @@ extract_table_prompt = PromptTemplate(
     template = EXTRACT_TABLE_PROMPT,
     input_variables = ["context", "template_fields"],
     partial_variables = {"abstention_msg": ABSTENTION_MSG}
+)
+
+SOFTWARE_LIST_SCOPE = (
+    "Target named tools used in development, testing, build, CI, issue tracking or the quality management system."
+)
+
+software_list_prompt = PromptTemplate(
+    template="""Compile the OpenRegulatory Software List for quality management and product development.
+List only named software tools whose actual use is supported by the evidence, such as development,
+testing, build, CI, issue tracking or quality management tools.
+Exclude product requirements, product features, documentation headings, tasks and libraries distributed
+with the product (SOUP). A mention by itself is insufficient evidence of use.
+
+Use exactly these columns in this order:
+{template_fields}
+
+<context>
+{context}
+</context>
+
+Return one Markdown table, with one row per evidenced tool. Assign sequential row IDs.
+For missing or unverified values, including URLs, validation decisions, and dates, use N/A.
+Escape any literal pipe in a cell with a backslash and use a single line per row.
+If no eligible tool has supporting evidence, return exactly:
+{abstention_msg}
+""",
+    input_variables=["context", "template_fields"],
+    partial_variables={"abstention_msg": ABSTENTION_MSG},
 )
 
 # --- Valutazione generica (run_evaluation) ---

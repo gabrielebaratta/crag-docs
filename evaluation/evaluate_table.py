@@ -6,6 +6,7 @@ import pandas as pd
 from app.config import REPO_NAME, TEMPLATES
 from app.template_parser import parse_template, extract_template_fields
 from app.compiler.crag_compiler import process_crag_compliance
+from app.recomposer import CompilationStatus
 from evaluation.judge import evaluate_table
 
 
@@ -40,8 +41,8 @@ def run_table_benchmark():
 
     section = compiled.sections[0]
 
-    if section.is_abstention or not section.generated_content:
-        print("ABSTENTION: Nessuna tabella generata.")
+    if section.status != CompilationStatus.SUCCESS:
+        print(f"Esito {section.status}: {section.detail}")
         return
 
     generated_table = section.generated_content

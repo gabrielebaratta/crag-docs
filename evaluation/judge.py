@@ -1,22 +1,15 @@
-from langchain_anthropic import ChatAnthropic
 from pydantic import BaseModel, Field
 
-llm_judge = ChatAnthropic(
-    model_name = "claude-haiku-4-5-20251001",
-    temperature = 0,
-    timeout = None,
-    stop = None,
-    max_retries = 2
-)
+from app.llm import structured_output
 
-
+# Adeguamento del sistema di valutazione e dei relativi punteggi
 class LLMScore(BaseModel):
-    faithfulness: int = Field(description = "Score 1-5: Is the answer grounded in the context? (1=Hallucination, 5=Fully Supported)")
-    answer_relevance: int = Field(description = "Score 1-5: Does the answer address the user query? (1=Irrelevant, 5=Perfect)")
+    faithfulness: int = Field(ge = 1, le = 5, description = "Score 1-5: Is the answer grounded in the context? (1=Hallucination, 5=Fully Supported)")
+    answer_relevance: int = Field(ge = 1, le = 5, description = "Score 1-5: Does the answer address the user query? (1=Irrelevant, 5=Perfect)")
     reasoning: str = Field(description = "Short reasoning for the scores")
 
-
-_judge_structured = llm_judge.with_structured_output(LLMScore)
+# Utilizza Ollama anche per la valutazione dei contenuti generati
+_judge_structured = structured_output(LLMScore, judge=True)
 
 _JUDGE_PROMPT = """\
 You are an evaluator of RAG system outputs.
@@ -48,15 +41,15 @@ def evaluate_with_llm(query: str, context: str, answer: str) -> LLMScore:
         print(f"  [WARN] LLM Judge error: {e}")
         return LLMScore(faithfulness = 1, answer_relevance = 1, reasoning = f"Error: {e}")
 
-
+#Introduzione dei vincoli sui punteggi, che devono essere compresi tra 1 e 5
 class TableScore(BaseModel):
-    completeness: int = Field(description = "Score 1-5: Are all template fields filled with non-N/A values where data exists? (1=Almost empty, 5=Fully filled)")
-    correctness: int = Field(description = "Score 1-5: Are the extracted values grounded in the provided context? (1=Invented, 5=Fully supported)")
-    hallucination:int = Field(description = "Score 1-5: Are there invented values not present in context? (1=Many hallucinations, 5=No hallucinations)")
+    completeness: int = Field(ge = 1, le = 5, description = "Score 1-5: Are all template fields filled with non-N/A values where data exists? (1=Almost empty, 5=Fully filled)")
+    correctness: int = Field(ge = 1, le = 5, description = "Score 1-5: Are the extracted values grounded in the provided context? (1=Invented, 5=Fully supported)")
+    hallucination: int = Field(ge = 1, le = 5, description = "Score 1-5: Are there invented values not present in context? (1=Many hallucinations, 5=No hallucinations)")
     reasoning: str = Field(description = "Short reasoning for the scores")
 
-
-_table_judge_structured = llm_judge.with_structured_output(TableScore)
+# Utilizzo di Ollama anche per la valutazione delle tabelle generate
+_table_judge_structured = structured_output(TableScore, judge=True)
 
 _TABLE_JUDGE_PROMPT = """\
 You are an expert evaluator of regulatory documentation tables.
